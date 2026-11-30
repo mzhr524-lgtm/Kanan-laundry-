@@ -1,0 +1,138 @@
+name: Build Kanan APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "live = التطبيق يفتح آخر نسخة من الموقع تلقائياً | bundled = نسخة مدمجة بالـAPK"
+        default: "live"
+        type: choice
+        options:
+          - live
+          - bundled
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Download the web app
+        run: |
+          mkdir -p www
+          for f in index.html sw.js manifest.json icon-192.png icon-512.png; do
+            curl -fsSL "https://mzhr524-lgtm.github.io/Kanan-laundry-/$f" -o "www/$f"
+          done
+          ls -la www
+
+      - name: Create project files
+        env:
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          cat > package.json <<'EOF'
+          {
+            "name": "kanan-laundry",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/core": "^6.2.0",
+              "@capacitor/android": "^6.2.0",
+              "@capacitor/local-notifications": "^6.1.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.2.0"
+            }
+          }
+          EOF
+          python3 - <<'PY'
+          import json, os
+          cfg = {"appId": "com.kanan.laundry", "appName": "مكوى كنعان", "webDir": "www"}
+          if os.environ.get("MODE", "live") == "live":
+              cfg["server"] = {"url": "https://mzhr524-lgtm.github.io/Kanan-laundry-/"}
+          json.dump(cfg, open("capacitor.config.json", "w"), ensure_ascii=False, indent=2)
+          PY
+          cat capacitor.config.json
+
+      - name: Install and add Android
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Customize Android project
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          import math, os, shutil, struct, wave
+          from PIL import Image
+
+          # 1) app icon from the site's icon
+          im = Image.open("www/icon-512.png").convert("RGBA")
+          res = "android/app/src/main/res"
+          for d, sz in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
+              for n in ("ic_launcher", "ic_launcher_round", "ic_launcher_foreground"):
+                  im.resize((sz, sz), Image.LANCZOS).save(f"{res}/mipmap-{d}/{n}.png")
+          shutil.rmtree(f"{res}/mipmap-anydpi-v26", ignore_errors=True)
+
+          # 2) loud alarm sound
+          os.makedirs(f"{res}/raw", exist_ok=True)
+          sr = 22050
+          frames = []
+          for k in range(8):
+              f = 1047 if k % 2 else 784
+              for i in range(int(sr * 0.3)):
+                  on = 1 if i < int(sr * 0.26) else 0
+                  v = 30000 if math.sin(2 * math.pi * f * i / sr) > 0 else -30000
+                  frames.append(v * on)
+          w = wave.open(f"{res}/raw/alarm.wav", "w")
+          w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+          w.writeframes(b"".join(struct.pack("<h", v) for v in frames))
+          w.close()
+
+          # 3) permissions
+          p = "android/app/src/main/AndroidManifest.xml"
+          t = open(p, encoding="utf-8").read()
+          perms = "".join(f'    <uses-permission android:name="android.permission.{x}" />\n' for x in
+                          ["POST_NOTIFICATIONS", "SCHEDULE_EXACT_ALARM", "USE_EXACT_ALARM", "VIBRATE", "WAKE_LOCK", "CAMERA"])
+          t = t.replace("</manifest>", perms + "</manifest>")
+          open(p, "w", encoding="utf-8").write(t)
+
+          # 4) keep the screen on
+          java = """package com.kanan.laundry;
+
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              }
+          }
+          """
+          open("android/app/src/main/java/com/kanan/laundry/MainActivity.java", "w", encoding="utf-8").write(java)
+          PY
+
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanan-laundry-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
