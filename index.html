@@ -2810,7 +2810,7 @@ body.lk .mgr-only{display:none!important}
     if(Date.now()-o.created>300000) mgrGuard(go); else go();
   }
   function ordWa(id){ var o=state.orders.find(function(x){ return x._id===id; }); if(!o) return; var ph=o.phone||(custMeta[o.name]||{}).phone; if(!ph){ toast('ما فيه رقم لهذا الزبون'); return; }
-    o.notified=Date.now(); persist(); window.open('https://wa.me/'+waNum(ph)+'?text='+encodeURIComponent('مرحباً'+(o.name?' '+o.name:'')+'، ملابسك جاهزة في مكوى كنعان المركزي (طلب #'+o.no+'). نتشرف بزيارتك.'),'_blank'); }
+    o.notified=Date.now(); persist(); openExt('https://wa.me/'+waNum(ph)+'?text='+encodeURIComponent('مرحباً'+(o.name?' '+o.name:'')+'، ملابسك جاهزة في مكوى كنعان المركزي (طلب #'+o.no+'). نتشرف بزيارتك.')); }
   window.ordSet=ordSet; window.ordDel=ordDel; window.ordWa=ordWa; window.ordEdit=function(id){ ordOpen(id); };
   function renderOrders(){
     var now=Date.now(), today=todayISO(), sod=new Date(today+'T00:00:00').getTime(), day=od.day||(od.day=today);
@@ -2990,7 +2990,7 @@ body.lk .mgr-only{display:none!important}
   oE('cpPhoto').addEventListener('click',function(){ oE('cpFile').click(); });
   oE('cpFile').addEventListener('change',function(){ var f=this.files[0]; if(!f) return; cpResize(f,function(u){ cp.photo=u; cpPhoto(); }); this.value=''; });
   oE('cpRmPh').addEventListener('click',function(){ cp.photo=''; cpPhoto(); });
-  oE('cpWa').addEventListener('click',function(){ var n=waNum(oE('cpPhone').value); if(!n){ toast('اكتب رقم الهاتف أولاً'); return; } window.open('https://wa.me/'+n,'_blank'); });
+  oE('cpWa').addEventListener('click',function(){ var n=waNum(oE('cpPhone').value); if(!n){ toast('اكتب رقم الهاتف أولاً'); return; } openExt('https://wa.me/'+n); });
   oE('cpCall').addEventListener('click',function(){ var p=oE('cpPhone').value.trim(); if(!p){ toast('اكتب رقم الهاتف أولاً'); return; } location.href='tel:'+p; });
   oE('cpSave').addEventListener('click',function(){
     var nn=oE('cpName').value.trim(); if(!nn){ toast('اكتب اسم الزبون'); return; }
@@ -3013,7 +3013,18 @@ body.lk .mgr-only{display:none!important}
   function ckName(id){ var b=id.slice(1).replace(/-/g,'+').replace(/_/g,'/'); while(b.length%4) b+='='; return decodeURIComponent(escape(atob(b))); }
   function syLocal(){
     var L={}; Object.keys(SYC).forEach(function(k){ var m={}; (state[SYC[k]]||[]).forEach(function(r){ if(r && r._id) m[r._id]=JSON.stringify(r); }); L[k]=m; });
-    var c={}; Object.keys(custMeta).forEach(function(n){ var id=ckey(n); c[id]=JSON.stringify(Object.assign({_id:id,name:n},custMeta[n])); }); L.cust=c; return L;
+    var c={}; Object.keys(custMeta).forEach(function(n){ var id=ckey(n); c[id]=JSON.stringify(Object.assign({_id:id,name:n},custMeta[n])); }); L.cust=c;
+    var g={}, a=localStorage.getItem('kanan_items'), b=localStorage.getItem('kanan_cost'), d=localStorage.getItem('kanan_cfg'), p=localStorage.getItem(PIN_KEY);
+    if(a) g.items=a; if(b) g.cost=b; if(d) g.cfg=d; if(p) g.pin=JSON.stringify({p:p,r:localStorage.getItem(REC_KEY)||''}); L.cfg=g; return L;
+  }
+  function syCfgApply(id,j){
+    try{ var v=JSON.parse(j);
+      if(id==='items'){ ITEMS=v; localStorage.setItem('kanan_items',j); }
+      else if(id==='cost'){ costData=v; localStorage.setItem('kanan_cost',j); }
+      else if(id==='cfg'){ cfg=Object.assign({wage:35000,cap:0},v); localStorage.setItem('kanan_cfg',j); }
+      else if(id==='pin'){ if(v.p) localStorage.setItem(PIN_KEY,v.p); if(v.r) localStorage.setItem(REC_KEY,v.r); mgrApply(); }
+      else return false;
+      return true; }catch(e){ return false; }
   }
   function syAuth(){
     if(SY.tok && Date.now()-SY.tokAt<3000000) return Promise.resolve();
@@ -3022,19 +3033,23 @@ body.lk .mgr-only{display:none!important}
   }
   function syUrl(p,q){ return SY.cfg.dbUrl.replace(/\/$/,'')+'/shop'+(p?'/'+p:'')+'.json?auth='+SY.tok+(q||''); }
   function syPush(){
-    var L=syLocal(), up={}, n=0, SV={'.sv':'timestamp'};
-    Object.keys(L).forEach(function(k){ var sn=SY.snap[k]||{};
-      Object.keys(L[k]).forEach(function(id){ if(sn[id]!==L[k][id]){ up[k+'/'+id]={j:L[k][id],updatedAt:SV}; n++; } });
-      Object.keys(sn).forEach(function(id){ if(!(id in L[k])){ up[k+'/'+id]={del:true,updatedAt:SV}; n++; } }); });
-    if(!n) return Promise.resolve();
-    return fetch(syUrl(''),{method:'PATCH',body:JSON.stringify(up)}).then(function(r){ if(!r.ok) throw new Error('push'); SY.snap=L; localStorage.setItem('kanan_sync_snap',JSON.stringify(L)); });
+    return fetch(syUrl('cfg')).then(function(r){ return r.ok?r.json():null; }).then(function(rc){
+      rc=rc||{}; var L=syLocal(), up={}, n=0, SV={'.sv':'timestamp'};
+      Object.keys(L).forEach(function(k){ var sn=SY.snap[k]||{};
+        Object.keys(L[k]).forEach(function(id){ if(sn[id]===L[k][id]) return; if(k==='cfg' && !sn[id] && rc[id]) return; up[k+'/'+id]={j:L[k][id],updatedAt:SV}; n++; });
+        if(k!=='cfg') Object.keys(sn).forEach(function(id){ if(!(id in L[k])){ up[k+'/'+id]={del:true,updatedAt:SV}; n++; } }); });
+      if(!n) return;
+      return fetch(syUrl(''),{method:'PATCH',body:JSON.stringify(up)}).then(function(r){ if(!r.ok) throw new Error('push'); SY.snap=L; localStorage.setItem('kanan_sync_snap',JSON.stringify(L)); });
+    });
   }
   function syPull(){
-    var ks=Object.keys(SYC).concat(['cust']);
-    return Promise.all(ks.map(function(k){ return fetch(syUrl(k,'&orderBy=%22updatedAt%22&startAt='+(SY.last+1))).then(function(r){ if(!r.ok) throw new Error('pull'); return r.json(); }).then(function(o){ return [k,o||{}]; }); })).then(function(res){
+    var ks=Object.keys(SYC).concat(['cust','cfg']);
+    return Promise.all(ks.map(function(k){ var q=k==='cfg'?'':'&orderBy=%22updatedAt%22&startAt='+(SY.last+1); return fetch(syUrl(k,q)).then(function(r){ if(!r.ok) throw new Error('pull'); return r.json(); }).then(function(o){ return [k,o||{}]; }); })).then(function(res){
       var changed=false, mx=SY.last; SY.applying=true;
       res.forEach(function(x){ var k=x[0], o=x[1]; SY.snap[k]=SY.snap[k]||{};
-        Object.keys(o).forEach(function(id){ var it=o[id]; if(!it || !it.updatedAt) return; if(it.updatedAt>mx) mx=it.updatedAt;
+        Object.keys(o).forEach(function(id){ var it=o[id]; if(!it || !it.updatedAt) return;
+          if(k==='cfg'){ if(it.j && it.j!==SY.snap.cfg[id] && syCfgApply(id,it.j)){ SY.snap.cfg[id]=it.j; changed=true; } return; }
+          if(it.updatedAt>mx) mx=it.updatedAt;
           if(k==='cust'){
             var nm=ckName(id);
             if(it.del){ if(custMeta[nm]){ delete custMeta[nm]; changed=true; } delete SY.snap.cust[id]; return; }
@@ -3069,6 +3084,32 @@ body.lk .mgr-only{display:none!important}
   oE('syNow').addEventListener('click',function(){ if(!SY.cfg){ oE('syMsg').textContent='فعّل المزامنة أولاً'; return; } syRun(); });
   oE('syOff').addEventListener('click',function(){ SY.cfg=null; localStorage.removeItem('kanan_sync'); syStat('محفوظ على هذا الجهاز'); });
   if(SY.cfg) setTimeout(syRun,1500);
+  // ---------------- منبهات أندرويد الحقيقية (تعمل بالـAPK فقط) ----------------
+  var NAT=(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform())?window.Capacitor:null;
+  function openExt(u){ if(NAT) location.href=u; else window.open(u,'_blank'); }
+  function natCall(m,o){ var P=NAT.Plugins && NAT.Plugins.LocalNotifications; return (P && P[m])?P[m](o||{}):NAT.nativePromise('LocalNotifications',m,o||{}); }
+  var natSet={}; try{ natSet=JSON.parse(localStorage.getItem('kanan_nat')||'{}')||{}; }catch(e){}
+  function natInit(){
+    if(!NAT) return;
+    natCall('requestPermissions').catch(function(){});
+    natCall('createChannel',{id:'orders',name:'تنبيهات الطلبات',description:'تنبيه دور الطلب وتأخره',importance:5,visibility:1,sound:'alarm.wav',vibration:true,lights:true}).catch(function(){});
+    natCall('checkExactNotificationSetting').then(function(r){ if(r && r.exact_alarm==='denied' && window.confirm('حتى يرن التنبيه بوقته بالضبط والتطبيق مغلق، لازم تسمح بـ «المنبهات والتذكيرات». تفتح الإعدادات هسه؟')) natCall('changeExactNotificationSetting').catch(function(){}); }).catch(function(){});
+  }
+  function natSync(){
+    if(!NAT) return; var want={}, now=Date.now();
+    state.orders.forEach(function(o){ if(o.status!=='new') return;
+      if(o.remindAt>now) want['s'+o.no]=[o.no,o.remindAt,'دور طلب #'+o.no,o.name||'ابدأ الكوي'];
+      if(o.ready>now) want['l'+o.no]=[100000+o.no,o.ready,'مرّ موعد طلب #'+o.no,o.name||'سلّم الطلب']; });
+    var cancel=[], add=[], ns={};
+    Object.keys(natSet).forEach(function(k){ if(!want[k] || want[k][1]!==natSet[k].at) cancel.push({id:natSet[k].id}); });
+    Object.keys(want).forEach(function(k){ var w=want[k]; ns[k]={id:w[0],at:w[1]};
+      if(!natSet[k] || natSet[k].at!==w[1]) add.push({id:w[0],title:w[2],body:w[3],channelId:'orders',sound:'alarm.wav',schedule:{at:new Date(w[1]).toISOString(),allowWhileIdle:true}}); });
+    var p=cancel.length?natCall('cancel',{notifications:cancel}).catch(function(){}):Promise.resolve();
+    p.then(function(){ if(add.length) return natCall('schedule',{notifications:add}); }).then(function(){ natSet=ns; localStorage.setItem('kanan_nat',JSON.stringify(ns)); }).catch(function(){});
+  }
+  var natTimer=null, _persistN=persist;
+  persist=function(){ _persistN.apply(this,arguments); if(NAT){ clearTimeout(natTimer); natTimer=setTimeout(natSync,800); } };
+  if(NAT){ setTimeout(function(){ natInit(); natSync(); },1500); setInterval(natSync,60000); }
   // ---- زر إضافة مشترك ----
   oE('btnShowSub').addEventListener('click',function(){ var c=oE('subFormCard'), sh=c.style.display==='none'; c.style.display=sh?'':'none'; this.textContent=sh?'إغلاق النموذج':'+ مشترك جديد'; if(sh){ c.scrollIntoView({behavior:'smooth',block:'start'}); setTimeout(function(){ oE('subCustomer').focus(); },300); } });
   var subBefore=0;
